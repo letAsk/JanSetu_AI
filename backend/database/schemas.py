@@ -5,9 +5,10 @@ def get_timestamp():
     return datetime.utcnow()
 
 # 1. USER SCHEMA
-def create_user(name, email, password_hash, role="Citizen", is_active=True):
+def create_user(name, email, password_hash, role="Citizen", is_active=True, username=None):
     return {
         "name": name,
+        "username": username or email.split('@')[0].lower(),  # default: email prefix
         "email": email,
         "password_hash": password_hash,
         "role": role,
@@ -16,9 +17,10 @@ def create_user(name, email, password_hash, role="Citizen", is_active=True):
     }
 
 # 2. WORKER SCHEMA
-def create_worker(name, email, department_id, password_hash, role="Worker", is_active=True):
+def create_worker(name, email, department_id, password_hash, role="Worker", is_active=True, username=None):
     return {
         "name": name,
+        "username": username or email.split('@')[0].lower(),  # default: email prefix
         "email": email,
         "department_id": department_id,
         "password_hash": password_hash, # Explicitly storing hash

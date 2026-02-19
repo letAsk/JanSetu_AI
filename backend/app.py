@@ -38,6 +38,8 @@ from routes.dept_officer_routes import dept_officer_bp
 app.register_blueprint(dept_officer_bp, url_prefix='/api/dept-officer')
 from routes.notification_routes import notification_bp
 app.register_blueprint(notification_bp, url_prefix='/api/notifications')
+from routes.authority_codes import authority_bp
+app.register_blueprint(authority_bp, url_prefix='/api/authority')
 
 # Serve Uploaded Images (for frontend display)
 @app.route('/uploads/<filename>')

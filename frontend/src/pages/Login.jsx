@@ -5,10 +5,11 @@ import { motion } from 'framer-motion';
 
 const Login = () => {
     const navigate = useNavigate();
-    const [email, setEmail] = useState('');
+    const [identifier, setIdentifier] = useState(''); // email OR @username
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
+    const [showPw, setShowPw] = useState(false);
 
     useEffect(() => {
         const user = localStorage.getItem('user');
@@ -32,13 +33,11 @@ const Login = () => {
         setError('');
         setLoading(true);
         try {
-            // 'public' context: only citizen / worker / dept_officer should be allowed here.
-            const res = await loginUser(email, password, 'public');
+            const res = await loginUser(identifier.trim(), password, 'public');
             const role = res.user.role;
 
-            // Block administration roles from using the public login form
+            // Block admin/governance from public login page
             if (role === 'admin' || role === 'governance') {
-                // Clear any token/user that may have been set
                 localStorage.removeItem('token');
                 localStorage.removeItem('user');
                 setError('Administration roles must sign in from the Official Authority portal.');
@@ -55,7 +54,11 @@ const Login = () => {
             };
             navigate(routes[role] || '/', { replace: true });
         } catch (err) {
-            setError(err.response?.data?.message || 'Invalid credentials. Please try again.');
+            setError(
+                err.response?.data?.error ||
+                err.response?.data?.message ||
+                'Invalid credentials. Please try again.'
+            );
         } finally {
             setLoading(false);
         }
@@ -63,23 +66,16 @@ const Login = () => {
 
     return (
         <div className="page-bg" style={{
-            minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center',
-            padding: '40px 20px', position: 'relative', overflow: 'hidden'
+            minHeight: '100vh', display: 'flex', alignItems: 'center',
+            justifyContent: 'center', padding: '40px 20px',
+            position: 'relative', overflow: 'hidden'
         }}>
             {/* Background blobs */}
-            <div className="blob" style={{
-                width: 400, height: 400, background: 'var(--bg-secondary)',
-                top: '-10%', right: '-5%'
-            }} />
-            <div className="blob" style={{
-                width: 300, height: 300, background: 'rgba(43,107,255,0.06)',
-                bottom: '10%', left: '-5%'
-            }} />
+            <div className="blob" style={{ width: 400, height: 400, background: 'var(--bg-secondary)', top: '-10%', right: '-5%' }} />
+            <div className="blob" style={{ width: 300, height: 300, background: 'rgba(43,107,255,0.06)', bottom: '10%', left: '-5%' }} />
 
             <motion.div
-                initial={{ opacity: 0, y: 30 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.5 }}
+                initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}
                 style={{ width: '100%', maxWidth: 440, position: 'relative', zIndex: 1 }}
             >
                 {/* Header */}
@@ -95,73 +91,81 @@ const Login = () => {
                         </span>
                     </Link>
                     <h2 style={{ fontSize: 28, marginBottom: 8 }}>Welcome back</h2>
-                    <p style={{ fontSize: 15, color: 'var(--text-secondary)', margin: 0 }}>Sign in to access your dashboard</p>
+                    <p style={{ fontSize: 15, color: 'var(--text-secondary)', margin: 0 }}>
+                        Sign in with your email or <strong>@username</strong>
+                    </p>
                 </div>
 
                 {/* Card */}
                 <div className="card-js" style={{ padding: 32 }}>
                     {error && (
-                        <motion.div
-                            initial={{ opacity: 0, height: 0 }}
-                            animate={{ opacity: 1, height: 'auto' }}
+                        <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }}
                             style={{
                                 padding: '12px 16px', borderRadius: 12,
                                 background: '#fef2f2', border: '1px solid #fecaca',
-                                color: 'var(--color-danger)', fontSize: 14, fontWeight: 500,
-                                marginBottom: 20
-                            }}
-                        >
-                            {error}
+                                color: 'var(--color-danger)', fontSize: 14, fontWeight: 500, marginBottom: 20
+                            }}>
+                            ⚠️ {error}
                         </motion.div>
                     )}
 
                     <form onSubmit={handleLogin}>
+                        {/* Identifier */}
                         <div style={{ marginBottom: 20 }}>
-                            <label style={{
-                                display: 'block', fontSize: 13, fontWeight: 600,
-                                color: 'var(--text-secondary)', marginBottom: 8
-                            }}>Email Address</label>
+                            <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 8 }}>
+                                Email or Username
+                            </label>
                             <input
-                                type="email"
+                                type="text"
                                 className="input-js"
-                                placeholder="you@example.com"
-                                value={email}
-                                onChange={(e) => setEmail(e.target.value)}
+                                placeholder="you@example.com  or  your_username"
+                                value={identifier}
+                                onChange={e => setIdentifier(e.target.value)}
                                 required
-                                autoComplete="email"
+                                autoComplete="username"
+                                id="login-identifier"
                             />
+                            <p style={{ fontSize: 11, color: 'var(--text-secondary)', margin: '4px 0 0' }}>
+                                Citizens &amp; Workers can also log in with their @username
+                            </p>
                         </div>
 
+                        {/* Password */}
                         <div style={{ marginBottom: 24 }}>
-                            <label style={{
-                                display: 'block', fontSize: 13, fontWeight: 600,
-                                color: 'var(--text-secondary)', marginBottom: 8
-                            }}>Password</label>
-                            <input
-                                type="password"
-                                className="input-js"
-                                placeholder="Enter your password"
-                                value={password}
-                                onChange={(e) => setPassword(e.target.value)}
-                                required
-                                autoComplete="current-password"
-                            />
+                            <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 8 }}>
+                                Password
+                            </label>
+                            <div style={{ position: 'relative' }}>
+                                <input
+                                    type={showPw ? 'text' : 'password'}
+                                    className="input-js"
+                                    placeholder="Enter your password"
+                                    value={password}
+                                    onChange={e => setPassword(e.target.value)}
+                                    required
+                                    autoComplete="current-password"
+                                    id="login-password"
+                                    style={{ paddingRight: 44 }}
+                                />
+                                <button type="button" onClick={() => setShowPw(p => !p)}
+                                    style={{
+                                        position: 'absolute', right: 12, top: '50%',
+                                        transform: 'translateY(-50%)',
+                                        background: 'none', border: 'none', cursor: 'pointer',
+                                        fontSize: 16, opacity: 0.5
+                                    }}>
+                                    {showPw ? '🙈' : '👁️'}
+                                </button>
+                            </div>
                         </div>
 
-                        <button
-                            type="submit"
-                            className="btn-primary"
-                            disabled={loading}
-                            style={{ width: '100%', opacity: loading ? 0.7 : 1 }}
-                        >
+                        <button type="submit" className="btn-primary" disabled={loading}
+                            style={{ width: '100%', opacity: loading ? 0.7 : 1 }}>
                             {loading ? 'Signing in...' : 'Sign In'}
                         </button>
                     </form>
 
-                    <div style={{
-                        textAlign: 'center', marginTop: 24, paddingTop: 20,
-                        borderTop: '1px solid var(--border-light)'
-                    }}>
+                    <div style={{ textAlign: 'center', marginTop: 24, paddingTop: 20, borderTop: '1px solid var(--border-light)' }}>
                         <p style={{ fontSize: 14, color: 'var(--text-secondary)', margin: 0 }}>
                             Don't have an account?{' '}
                             <Link to="/register" style={{ color: 'var(--accent)', fontWeight: 600, textDecoration: 'none' }}>
@@ -174,7 +178,7 @@ const Login = () => {
                 {/* Official link */}
                 <div style={{ textAlign: 'center', marginTop: 20 }}>
                     <Link to="/up2" style={{ fontSize: 13, color: 'var(--text-secondary)', textDecoration: 'none' }}>
-                        Official / Worker Login →
+                        🏛️ Official Authority Portal →
                     </Link>
                 </div>
             </motion.div>

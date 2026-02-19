@@ -113,10 +113,11 @@ const WorkerDashboard = () => {
                 <div className="container-js" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 16 }}>
                     <div>
                         <h1 style={{ fontSize: 24, marginBottom: 4 }}>
-                            Field Officer Portal
+                            👋 Welcome, <span style={{ color: 'var(--accent)' }}>{user.name || 'Field Officer'}</span>
                         </h1>
                         <p style={{ fontSize: 14, margin: 0 }}>
                             Department: <span style={{ fontWeight: 600, color: 'var(--accent)' }}>{user.department}</span>
+                            {' · '}<span style={{ color: 'var(--text-secondary)' }}>Field Officer Portal</span>
                         </p>
                     </div>
                     <div style={{
@@ -205,11 +206,11 @@ const WorkerDashboard = () => {
                                                 {task.priority}
                                             </span>
                                             <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                                                REF: {task._id.slice(-6).toUpperCase()}
+                                                {task.ref_id || ('REF: ' + task._id.slice(-6).toUpperCase())}
                                             </span>
                                         </div>
                                         <h3 style={{ fontSize: 15, fontWeight: 600, marginBottom: 4 }}>{task.category} Issue</h3>
-                                        <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{task.text}</p>
+                                        <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{task.complaint_text || task.text || 'No description'}</p>
                                     </div>
                                     <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
                                         <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 4 }}>Status</div>
@@ -264,7 +265,7 @@ const WorkerDashboard = () => {
                             }}>
                                 <div>
                                     <h2 style={{ fontSize: 18, fontWeight: 600, marginBottom: 2 }}>Task Detail</h2>
-                                    <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>REF: {selectedTask._id.slice(-6).toUpperCase()}</span>
+                                    <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{selectedTask.ref_id || ('REF: ' + selectedTask._id.slice(-6).toUpperCase())}</span>
                                 </div>
                                 <button onClick={() => setSelectedTask(null)} style={{
                                     width: 36, height: 36, borderRadius: '50%', border: 'none',
@@ -283,7 +284,7 @@ const WorkerDashboard = () => {
                                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 20, marginBottom: 24 }}>
                                     <div>
                                         <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 8 }}>Description</div>
-                                        <p style={{ fontSize: 14, lineHeight: 1.7, margin: '0 0 12px' }}>{selectedTask.text}</p>
+                                        <p style={{ fontSize: 14, lineHeight: 1.7, margin: '0 0 12px' }}>{selectedTask.complaint_text || selectedTask.text || 'No description provided.'}</p>
                                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                                             <span className="pill-js" style={{ fontSize: 11 }}>{selectedTask.category}</span>
                                             <span className={priorityPill(selectedTask.priority)} style={{ fontSize: 11, height: 26, padding: '0 12px' }}>{selectedTask.priority}</span>

@@ -3,119 +3,226 @@ from database.mongo import get_db
 from database.schemas import create_user, create_worker, create_dept_officer
 import jwt
 import datetime
+import re
 from config import Config
 
 auth_bp = Blueprint('auth', __name__)
 
+# ── Helpers ────────────────────────────────────────────────────────────────────
+
+USERNAME_RE = re.compile(r'^[a-z0-9_]{3,20}$')
+
+def _username_taken(db, username: str) -> bool:
+    """Return True if username already exists in any collection."""
+    lo = username.lower()
+    return bool(
+        db.users.find_one({'username': lo}) or
+        db.workers.find_one({'username': lo}) or
+        db.dept_officers.find_one({'username': lo}) or
+        db.admins.find_one({'username': lo})
+    )
+
+def _email_taken(db, email: str) -> bool:
+    return bool(
+        db.users.find_one({'email': email}) or
+        db.workers.find_one({'email': email}) or
+        db.dept_officers.find_one({'email': email}) or
+        db.admins.find_one({'email': email})
+    )
+
+def _find_user_by_identifier(db, identifier: str):
+    """
+    Look up a user by email OR username across all collections.
+    Returns (user_dict, role_string) or (None, None).
+    """
+    id_lo = identifier.lower()
+
+    # ── Citizens
+    u = db.users.find_one({'email': identifier}) or db.users.find_one({'username': id_lo})
+    if u:
+        return u, 'citizen'
+
+    # ── Workers
+    u = db.workers.find_one({'email': identifier}) or db.workers.find_one({'username': id_lo})
+    if u:
+        return u, 'worker'
+
+    # ── Dept Officers (no username; email only)
+    u = db.dept_officers.find_one({'email': identifier})
+    if u:
+        return u, 'dept_officer'
+
+    # ── Admins / Governance (email only)
+    u = db.admins.find_one({'email': identifier})
+    if u:
+        return u, u.get('role', 'admin')
+
+    return None, None
+
+
+def _validate_password(password: str):
+    """Returns an error string or None if valid."""
+    if len(password) < 8:
+        return 'Password must be at least 8 characters long.'
+    if not re.search(r'[A-Z]', password):
+        return 'Password must contain at least one uppercase letter.'
+    if not re.search(r'[a-z]', password):
+        return 'Password must contain at least one lowercase letter.'
+    if not re.search(r'[0-9]', password):
+        return 'Password must contain at least one digit.'
+    if not re.search(r'[!@#$%^&*()_+\-=\[\]{};\':"\\|,.<>\/?]', password):
+        return 'Password must contain at least one special character (!@#$%^&*).'
+    return None
+
+
+# ── REGISTER ───────────────────────────────────────────────────────────────────
+
 @auth_bp.route('/register', methods=['POST'])
 def register():
     db = get_db()
-    data = request.json
-    
-    if not data or 'email' not in data or 'password' not in data:
-        return jsonify({'error': 'Missing required fields'}), 400
-    
-    email = data['email']
-    password = data['password'] # In real app, hash this!
-    role = data.get('role', 'Citizen') 
-    
-    # ===== PASSWORD FORMAT VALIDATION =====
-    import re
-    if len(password) < 8:
-        return jsonify({'error': 'Password must be at least 8 characters long.'}), 400
-    if not re.search(r'[A-Z]', password):
-        return jsonify({'error': 'Password must contain at least one uppercase letter.'}), 400
-    if not re.search(r'[a-z]', password):
-        return jsonify({'error': 'Password must contain at least one lowercase letter.'}), 400
-    if not re.search(r'[0-9]', password):
-        return jsonify({'error': 'Password must contain at least one digit.'}), 400
-    if not re.search(r'[!@#$%^&*()_+\-=\[\]{};\':"\\|,.<>\/?]', password):
-        return jsonify({'error': 'Password must contain at least one special character (!@#$%^&*).'}), 400
-    
-    print(f"[AUTH REGISTER] Attempting to register {email} as {role}")
+    data = request.json or {}
 
-    # Check if user exists in either collection
-    if db.users.find_one({'email': email}) or db.workers.find_one({'email': email}) or db.dept_officers.find_one({'email': email}):
-        print(f"[AUTH REGISTER] User {email} already exists.")
-        return jsonify({'error': 'User with this email already exists'}), 400
-    
-    if role == 'Worker':
-        # Frontend sends 'department', Schema expects 'department_id' (or we align them)
-        dept = data.get('department') 
+    email    = (data.get('email') or '').strip().lower()
+    password = data.get('password', '')
+    role     = data.get('role', 'Citizen')
+    name     = (data.get('name') or '').strip()
+
+    # ── Basic field checks ────────────────────────────────────────────────────
+    if not email or not password:
+        return jsonify({'error': 'Email and password are required.'}), 400
+    if not name:
+        return jsonify({'error': 'Full name is required.'}), 400
+
+    pw_error = _validate_password(password)
+    if pw_error:
+        return jsonify({'error': pw_error}), 400
+
+    print(f"[AUTH REGISTER] {email} → {role}")
+
+    # ── Email uniqueness ──────────────────────────────────────────────────────
+    if _email_taken(db, email):
+        return jsonify({'error': 'An account with this email already exists.'}), 400
+
+    # ── Route by role ─────────────────────────────────────────────────────────
+
+    # ════════════════════════════════════════════════════
+    #  CITIZEN  – adds username
+    # ════════════════════════════════════════════════════
+    if role == 'Citizen':
+        username = (data.get('username') or '').strip().lower()
+        if not username:
+            return jsonify({'error': 'Username is required for citizen registration.'}), 400
+        if not USERNAME_RE.match(username):
+            return jsonify({'error': 'Username must be 3–20 chars, lowercase letters/numbers/underscore only.'}), 400
+        if _username_taken(db, username):
+            return jsonify({'error': f'Username @{username} is already taken. Please choose another.'}), 400
+
+        new_user = create_user(name=name, email=email, password_hash=password, role='Citizen', username=username)
+        result   = db.users.insert_one(new_user)
+        user_id  = str(result.inserted_id)
+        collection = 'users'
+
+    # ════════════════════════════════════════════════════
+    #  WORKER  – free registration, just pick department
+    # ════════════════════════════════════════════════════
+    elif role == 'Worker':
+        username = (data.get('username') or '').strip().lower()
+        if not username:
+            return jsonify({'error': 'Username is required for worker registration.'}), 400
+        if not USERNAME_RE.match(username):
+            return jsonify({'error': 'Username must be 3–20 chars, lowercase letters/numbers/underscore only.'}), 400
+        if _username_taken(db, username):
+            return jsonify({'error': f'Username @{username} is already taken. Please choose another.'}), 400
+
+        dept = (data.get('department') or '').strip()
+        if not dept:
+            return jsonify({'error': 'Department is required for worker registration.'}), 400
+
         new_worker = create_worker(
-            name=data.get('name', 'Worker'),
-            email=email,
-            department_id=dept, # Pass 'department' value to 'department_id' field
-            password_hash=password, 
-            role='Worker'
+            name=name, email=email, department_id=dept,
+            password_hash=password, role='Worker', username=username
         )
-        result = db.workers.insert_one(new_worker)
+        result  = db.workers.insert_one(new_worker)
         user_id = str(result.inserted_id)
         collection = 'workers'
-        
+
+    # ════════════════════════════════════════════════════
+    #  DEPT OFFICER  – authority code required (like admin)
+    # ════════════════════════════════════════════════════
     elif role == 'dept_officer':
-        dept = data.get('department')
+        authority_code = (data.get('authority_code') or '').strip().upper()
+        if not authority_code:
+            return jsonify({'error': 'An Authority Code is required for Department Officer registration.'}), 400
+
+        from routes.authority_codes import verify_authority_code, mark_code_used
+        code_check = verify_authority_code(authority_code, 'dept_officer')
+        if not code_check['valid']:
+            return jsonify({'error': code_check['error']}), 403
+        if code_check.get('already_used'):
+            return jsonify({'error': 'This authority code has already been used. Contact JanSetu administration.'}), 403
+
+        dept = code_check['department']
+
+        # One officer per department
+        existing_officer = db.dept_officers.find_one({
+            'department_id': {'$in': [dept, f'{dept} Department']}
+        })
+        if existing_officer:
+            return jsonify({
+                'error': f'A Department Officer already exists for the {dept} department. '
+                         f'Each department can only have one officer.'
+            }), 400
+
         new_officer = create_dept_officer(
-            name=data.get('name', 'Dept Officer'),
-            email=email,
-            department_id=dept,
-            password_hash=password,
-            role='dept_officer'
+            name=name, email=email, department_id=dept,
+            password_hash=password, role='dept_officer'
         )
-        result = db.dept_officers.insert_one(new_officer)
-        user_id = str(result.inserted_id)
+        new_officer['authority_code_used'] = authority_code
+        result   = db.dept_officers.insert_one(new_officer)
+        user_id  = str(result.inserted_id)
+        mark_code_used(authority_code, user_id)
         collection = 'dept_officers'
 
+    # ════════════════════════════════════════════════════
+    #  ADMIN / GOVERNANCE  – existing access code flow
+    # ════════════════════════════════════════════════════
     elif role in ['admin', 'governance']:
-        # ===== ACCESS CODE VERIFICATION =====
-        access_code = data.get('access_code', '').strip().upper()
+        access_code = (data.get('access_code') or '').strip().upper()
         from routes.admin_routes import VALID_ADMIN_CODES
         if not access_code or access_code not in VALID_ADMIN_CODES:
             return jsonify({'error': 'Invalid or missing access code. Only developer-generated codes are accepted.'}), 403
-        
-        # Verify code matches the requested role
         if VALID_ADMIN_CODES[access_code] != role:
             return jsonify({'error': f'This access code is for {VALID_ADMIN_CODES[access_code]} role, not {role}.'}), 403
 
-        # Create Admin/Governance Profile with district
         new_admin = {
-            "name": data.get('name', 'Official'),
-            "email": email,
-            "password_hash": password,
-            "role": role,
-            "department": data.get('department', 'Administration'),
-            "district": data.get('district', ''),
-            "access_code_used": access_code,
-            "created_at": datetime.datetime.utcnow()
+            'name': name,
+            'email': email,
+            'password_hash': password,
+            'role': role,
+            'department': data.get('department', 'Administration'),
+            'district': data.get('district', ''),
+            'access_code_used': access_code,
+            'created_at': datetime.datetime.utcnow()
         }
-        result = db.admins.insert_one(new_admin)
-        user_id = str(result.inserted_id)
+        result     = db.admins.insert_one(new_admin)
+        user_id    = str(result.inserted_id)
         collection = 'admins'
 
     else:
-        new_user = create_user(
-            name=data.get('name', 'Citizen'),
-            email=email,
-            password_hash=password, # Store consistent field
-            role='Citizen'
-        )
-        result = db.users.insert_one(new_user)
-        user_id = str(result.inserted_id)
-        collection = 'users'
-    
-    # Map any guest complaints (submitted with this email before registration)
+        return jsonify({'error': f'Unknown role: {role}'}), 400
+
+    # ── Map any guest complaints to the new account ───────────────────────────
     try:
         mapped = db.complaints.update_many(
             {'email': email, 'user_id': 'Anonymous'},
             {'$set': {'user_id': user_id}}
         )
         if mapped.modified_count > 0:
-            print(f"[AUTH REGISTER] Mapped {mapped.modified_count} guest complaint(s) to user {user_id}")
+            print(f"[AUTH REGISTER] Mapped {mapped.modified_count} guest complaint(s) → {user_id}")
     except Exception as e:
-        print(f"[AUTH REGISTER] Email mapping error: {e}")
+        print(f"[AUTH REGISTER] Guest mapping error: {e}")
 
-    print(f"[AUTH REGISTER] Success: {user_id} in {collection}")
-    
+    print(f"[AUTH REGISTER] ✅ {user_id} in {collection}")
     return jsonify({
         'message': f'{role} registered successfully',
         'user_id': user_id,
@@ -123,147 +230,89 @@ def register():
         'collection': collection
     }), 201
 
+
+# ── LOGIN ──────────────────────────────────────────────────────────────────────
+
 @auth_bp.route('/login', methods=['POST'])
 def login():
-    print("--- [AUTH LOGIN] Request Received ---")
+    print("--- [AUTH LOGIN] ---")
     try:
-        db = get_db()
-        # Log Headers and Data
-        print(f"Headers: {request.headers}")
-        data = request.json
-        print(f"Raw Payload: {data}")
-        
-        if not data or 'email' not in data or 'password' not in data:
-            print("Error: Missing credentials in payload")
-            return jsonify({'error': 'Missing credentials'}), 400
-        # context tells us from which portal the login is initiated
-        # e.g. 'public' (citizen/worker/local authority) vs 'admin_portal'
-        context = data.get('context', 'public')
-        
-        email = data['email']
-        password = data['password']
-        
-        print(f"Attempting login for: {email}")
+        db  = get_db()
+        data = request.json or {}
 
-        # 1. Check Users (Citizens)
-        user = db.users.find_one({'email': email})
-        role = 'citizen' # Lowercase for frontend consistency
-        print(f"Search Users Result: {user is not None}")
-        
-        # 2. Check Workers
-        if not user:
-            print("User not found in 'users', checking 'workers'...")
-            user = db.workers.find_one({'email': email})
-            role = 'worker'
-            print(f"Search Workers Result: {user is not None}")
+        # Accept 'identifier' (username OR email) + 'email' fallback
+        identifier = (data.get('identifier') or data.get('email') or '').strip()
+        password   = data.get('password', '')
+        context    = data.get('context', 'public')  # 'public' | 'admin_portal'
 
-         # 3. Check Dept Officers
-        if not user:
-            print("User not found in 'workers', checking 'dept_officers'...")
-            user = db.dept_officers.find_one({'email': email})
-            if user:
-                role = 'dept_officer'
-            print(f"Search Dept Officers Result: {user is not None}")
+        if not identifier or not password:
+            return jsonify({'error': 'Identifier (email or username) and password are required.'}), 400
 
-         # 4. Check Admins
-        if not user:
-             print("User not found in 'dept_officers', checking 'admins'...")
-             user = db.admins.find_one({'email': email})
-             if user:
-                 role = user.get('role', 'admin')
-             print(f"Search Admins Result: {user is not None}")
-             
-        # 4. Fallback Hardcoded Admin (Emergency Access for Demo)
-        if not user and email == 'admin@jansetu.ai' and password == 'admin123':
-            print("Using Fallback Admin")
-            user = {
-                '_id': 'admin_001',
-                'name': 'System Admin',
-                'email': 'admin@jansetu.ai',
-                'password': 'admin123',
-                'role': 'admin'
-            }
+        print(f"[AUTH LOGIN] identifier={identifier}  context={context}")
+
+        user, role = _find_user_by_identifier(db, identifier)
+
+        # ── Fallback hardcoded demo accounts ─────────────────────────────────
+        if not user and identifier in ('admin@jansetu.ai', 'admin') and password == 'admin123':
+            user = {'_id': 'admin_001', 'name': 'System Admin', 'email': 'admin@jansetu.ai',
+                    'password_hash': 'admin123', 'role': 'admin'}
             role = 'admin'
-            
-        if not user and email == 'gov@jansetu.ai' and password == 'gov123':
-            print("Using Fallback Governance")
-            user = {
-                '_id': 'gov_001',
-                'name': 'Governance Head',
-                'email': 'gov@jansetu.ai',
-                'password': 'gov123',
-                'role': 'governance'
-            }
+        if not user and identifier in ('gov@jansetu.ai', 'gov') and password == 'gov123':
+            user = {'_id': 'gov_001', 'name': 'Governance Head', 'email': 'gov@jansetu.ai',
+                    'password_hash': 'gov123', 'role': 'governance'}
             role = 'governance'
 
-        
-        if user:
-            # Check 'password_hash' primarily, fallback to 'password'
-            stored_hash = user.get('password_hash')
-            stored_pass = user.get('password')
-            print(f"Stored Hash exists: {bool(stored_hash)}")
-            print(f"Stored Pass exists: {bool(stored_pass)}")
-            
-            # Simple string comparison (for hackathon/demo)
-            if (stored_hash and stored_hash == password) or (stored_pass and stored_pass == password):
-                print(f"Success: Password match for {email} ({role})")
+        if not user:
+            print(f"[AUTH LOGIN] Not found: {identifier}")
+            return jsonify({'error': 'No account found with that email or username.'}), 401
 
-                # Enforce role-wise portal access:
-                #  - Administration roles ('admin', 'governance') must use the admin portal
-                #  - Citizen / worker / dept_officer must NOT use the admin portal
-                if context == 'public' and role in ['admin', 'governance']:
-                    print(f"[AUTH LOGIN] Admin-type role attempted login via public portal: {email}")
-                    return jsonify({'error': 'Administration roles must login via the administration portal.'}), 403
+        # ── Password check ────────────────────────────────────────────────────
+        stored = user.get('password_hash') or user.get('password', '')
+        if stored != password:
+            print(f"[AUTH LOGIN] Password mismatch for {identifier}")
+            return jsonify({'error': 'Incorrect password.'}), 401
 
-                if context == 'admin_portal' and role not in ['admin', 'governance']:
-                    print(f"[AUTH LOGIN] Non-admin role attempted login via admin portal: {email} ({role})")
-                    return jsonify({'error': 'Only administration roles can login from this portal.'}), 403
-                
-                # Ensure _id is string
-                user_id = str(user['_id'])
-                
-                token = jwt.encode({
-                    'user_id': user_id,
-                    'role': role,
-                    'exp': datetime.datetime.utcnow() + datetime.timedelta(hours=24)
-                }, Config.SECRET_KEY, algorithm="HS256")
-                print("Token generated.")
+        # ── Portal guard ──────────────────────────────────────────────────────
+        if context == 'public' and role in ['admin', 'governance']:
+            return jsonify({'error': 'Administration roles must login via the administration portal.'}), 403
+        if context == 'admin_portal' and role not in ['admin', 'governance']:
+            return jsonify({'error': 'Only administration roles can login from this portal.'}), 403
 
-                # Map any remaining guest complaints to this user
-                try:
-                    mapped = db.complaints.update_many(
-                        {'email': user['email'], 'user_id': 'Anonymous'},
-                        {'$set': {'user_id': user_id}}
-                    )
-                    if mapped.modified_count > 0:
-                        print(f"[AUTH LOGIN] Mapped {mapped.modified_count} guest complaint(s) to {user_id}")
-                except Exception as e:
-                    print(f"[AUTH LOGIN] Email mapping error: {e}")
+        user_id = str(user['_id'])
 
-                return jsonify({
-                    'message': 'Login successful',
-                    'token': token,
-                    'user': {
-                        'id': user_id,
-                        'name': user['name'],
-                        'email': user['email'],
-                        'role': role,
-                        # Fix: Workers use 'department_id', others use 'department'
-                        # Frontend expects 'department' so we normalize it here
-                        'department': user.get('department_id') or user.get('department'),
-                        'district': user.get('district', '')
-                    }
-                }), 200
-            else:
-                print(f"Failure: Password mismatch for {email}")
-                print(f"Received: {password}")
-                print(f"Expected: {stored_hash} or {stored_pass}")
-                return jsonify({'error': 'Invalid credentials (Password mismatch)'}), 401
-                
-        else:
-            print(f"Failure: User {email} not found in any collection.")
-            return jsonify({'error': 'User not found'}), 401
-            
+        token = jwt.encode({
+            'user_id': user_id,
+            'role': role,
+            'exp': datetime.datetime.utcnow() + datetime.timedelta(hours=24)
+        }, Config.SECRET_KEY, algorithm='HS256')
+
+        # Map lingering guest complaints
+        try:
+            mapped = db.complaints.update_many(
+                {'email': user.get('email', ''), 'user_id': 'Anonymous'},
+                {'$set': {'user_id': user_id}}
+            )
+            if mapped.modified_count > 0:
+                print(f"[AUTH LOGIN] Mapped {mapped.modified_count} guest complaint(s) → {user_id}")
+        except Exception as e:
+            print(f"[AUTH LOGIN] Guest mapping error: {e}")
+
+        print(f"[AUTH LOGIN] ✅ {identifier} ({role})")
+        return jsonify({
+            'message': 'Login successful',
+            'token': token,
+            'user': {
+                'id':         user_id,
+                'name':       user.get('name', ''),
+                'username':   user.get('username', ''),
+                'email':      user.get('email', ''),
+                'role':       role,
+                'department': user.get('department_id') or user.get('department'),
+                'district':   user.get('district', ''),
+            }
+        }), 200
+
     except Exception as e:
-        print(f"CRITICAL ERROR in Login: {e}")
+        print(f"[AUTH LOGIN] CRITICAL: {e}")
+        import traceback; traceback.print_exc()
         return jsonify({'error': f'Server Error: {str(e)}'}), 500
