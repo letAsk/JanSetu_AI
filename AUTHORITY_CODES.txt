@@ -1,0 +1,66 @@
+===============================================================
+  J A N S E T U   A U T H O R I T Y   C O D E S   R E F
+===============================================================
+Keep this file SECURE. Give each code to EXACTLY ONE person.
+
+FORMAT:
+  JSWRK = Worker       JSOFF = Department Officer
+  Dept codes: ROAD / WATR / ELEC / SANI
+
+─────────────── ROAD DEPARTMENT ──────────────────────────────
+  WORKERS  (role: Worker, department: Road)
+    JSWRK-ROAD-2026-W001
+    JSWRK-ROAD-2026-W002
+    JSWRK-ROAD-2026-W003
+    JSWRK-ROAD-2026-W004
+    JSWRK-ROAD-2026-W005
+
+  OFFICER  (role: dept_officer, department: Road)
+    JSOFF-ROAD-2026-O001
+
+─────────────── WATER DEPARTMENT ─────────────────────────────
+  WORKERS  (role: Worker, department: Water)
+    JSWRK-WATR-2026-W001
+    JSWRK-WATR-2026-W002
+    JSWRK-WATR-2026-W003
+    JSWRK-WATR-2026-W004
+    JSWRK-WATR-2026-W005
+
+  OFFICER  (role: dept_officer, department: Water)
+    JSOFF-WATR-2026-O001
+
+─────────────── ELECTRICITY DEPARTMENT ───────────────────────
+  WORKERS  (role: Worker, department: Electricity)
+    JSWRK-ELEC-2026-W001
+    JSWRK-ELEC-2026-W002
+    JSWRK-ELEC-2026-W003
+    JSWRK-ELEC-2026-W004
+    JSWRK-ELEC-2026-W005
+
+  OFFICER  (role: dept_officer, department: Electricity)
+    JSOFF-ELEC-2026-O001
+
+─────────────── SANITATION DEPARTMENT ────────────────────────
+  WORKERS  (role: Worker, department: Sanitation)
+    JSWRK-SANI-2026-W001
+    JSWRK-SANI-2026-W002
+    JSWRK-SANI-2026-W003
+    JSWRK-SANI-2026-W004
+    JSWRK-SANI-2026-W005
+
+  OFFICER  (role: dept_officer, department: Sanitation)
+    JSOFF-SANI-2026-O001
+
+─────────────── ADMIN / GOVERNANCE ───────────────────────────
+  These use the EXISTING admin access codes in admin_routes.py:
+    JANSETU-ADM-2026-ALPHA  →  admin
+    JANSETU-ADM-2026-BETA   →  admin
+    JANSETU-GOV-2026-ALPHA  →  governance
+    JANSETU-GOV-2026-BETA   →  governance
+
+===============================================================
+GENERATE MORE CODES (admin only):
+  POST http://localhost:5000/api/authority/generate-authority-code
+  Header: X-Admin-Key: JANSETU-ADM-2026-ALPHA
+  Body:   { "role": "Worker", "department": "Road", "count": 5 }
+===============================================================

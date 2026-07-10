@@ -23,14 +23,10 @@ api.interceptors.request.use(
     }
 );
 
-// context is used to enforce role-wise login on backend:
-// e.g. 'public' for citizen/worker/local authority portal,
-//       'admin_portal' for administration-only portal.
-export const loginUser = async (email, password, context) => {
-    const payload = { email, password };
-    if (context) {
-        payload.context = context;
-    }
+// identifier can be email OR username
+export const loginUser = async (identifier, password, context) => {
+    const payload = { identifier, password };
+    if (context) payload.context = context;
     const response = await api.post('/auth/login', payload);
     if (response.data.token) {
         localStorage.setItem('token', response.data.token);
@@ -42,6 +38,12 @@ export const loginUser = async (email, password, context) => {
 export const registerUser = async (userData) => {
     const response = await api.post('/auth/register', userData);
     return response.data;
+};
+
+// Verify that a Worker/DeptOfficer authority code is valid before submitting registration
+export const verifyAuthorityCode = async (code, role) => {
+    const response = await api.post('/authority/verify-authority-code', { code, role });
+    return response.data; // { valid, role, department } or { valid: false, error }
 };
 
 export const submitComplaint = async (formData) => {

@@ -68,10 +68,24 @@ def get_worker_pool(db, department: str) -> list:
     """
     search_depts = _resolve_dept_variants(department)
 
+    # Primary query: match on department_id field
     workers = list(db.workers.find({
         'department_id': {'$in': search_depts},
         'is_active':     {'$ne': False}
     }))
+
+    # Fallback: some workers may have been stored with 'department' instead of 'department_id'
+    if not workers:
+        workers = list(db.workers.find({
+            'department': {'$in': search_depts},
+            'is_active':  {'$ne': False}
+        }))
+
+    # Last resort for 'General Administration' or unknown depts — grab all workers
+    if not workers and department in ('General Administration', 'General', ''):
+        print(f"[SMART_ASSIGN] Dept '{department}' has no registered workers; "
+              f"falling back to all-workers pool.")
+        workers = list(db.workers.find({'is_active': {'$ne': False}}))
 
     if not workers:
         return []
